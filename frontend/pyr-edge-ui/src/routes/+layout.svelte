@@ -10,6 +10,7 @@
 			<div class="flex justify-between h-16">
 				<div class="flex">
 					<div class="flex-shrink-0 flex items-center">
+						<img src="/pyr-edge.png" alt="Pyr-Edge Logo" class="h-10 w-auto mr-3" />
 						<h1 class="text-2xl font-bold text-blue-500">Pyr-Edge</h1>
 					</div>
 					<div class="ml-10 flex items-center space-x-4">
