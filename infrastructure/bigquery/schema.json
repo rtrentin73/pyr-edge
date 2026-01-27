@@ -1,0 +1,134 @@
+[
+  {
+    "name": "timestamp",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "Flow record timestamp"
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Flow source: aws, azure, or gcp"
+  },
+  {
+    "name": "src_ip",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Source IP address"
+  },
+  {
+    "name": "dst_ip",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Destination IP address"
+  },
+  {
+    "name": "src_port",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Source port"
+  },
+  {
+    "name": "dst_port",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Destination port"
+  },
+  {
+    "name": "protocol",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "IP protocol number"
+  },
+  {
+    "name": "protocol_name",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Protocol name (TCP, UDP, etc.)"
+  },
+  {
+    "name": "packets",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Number of packets"
+  },
+  {
+    "name": "bytes",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Number of bytes transferred"
+  },
+  {
+    "name": "action",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Flow action: ACCEPT or REJECT"
+  },
+  {
+    "name": "src_country",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Source IP country code"
+  },
+  {
+    "name": "src_city",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Source IP city"
+  },
+  {
+    "name": "src_lat",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Source IP latitude"
+  },
+  {
+    "name": "src_lon",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Source IP longitude"
+  },
+  {
+    "name": "dst_country",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Destination IP country code"
+  },
+  {
+    "name": "dst_city",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Destination IP city"
+  },
+  {
+    "name": "dst_lat",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Destination IP latitude"
+  },
+  {
+    "name": "dst_lon",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Destination IP longitude"
+  },
+  {
+    "name": "metadata_json",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Additional metadata as JSON string"
+  },
+  {
+    "name": "anomaly_score",
+    "type": "FLOAT",
+    "mode": "NULLABLE",
+    "description": "ML anomaly score (0-1)"
+  },
+  {
+    "name": "classification",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Traffic classification label"
+  }
+]

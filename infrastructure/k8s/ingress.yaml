@@ -1,0 +1,38 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pyr-edge-ingress
+  namespace: pyr-edge
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: "pyr-edge-ip"
+    networking.gke.io/managed-certificates: "pyr-edge-cert"
+    kubernetes.io/ingress.allow-http: "false"
+spec:
+  rules:
+  - host: pyr-edge.example.com
+    http:
+      paths:
+      - path: /api/*
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: api-service
+            port:
+              number: 80
+      - path: /*
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: frontend
+            port:
+              number: 80
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: pyr-edge-cert
+  namespace: pyr-edge
+spec:
+  domains:
+    - pyr-edge.example.com

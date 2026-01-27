@@ -1,0 +1,173 @@
+name: Terraform Infrastructure
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'infrastructure/terraform/**'
+      - '.github/workflows/terraform.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'infrastructure/terraform/**'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Terraform action to perform'
+        required: true
+        default: 'plan'
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+
+env:
+  TF_VERSION: '1.6.0'
+  TF_WORKING_DIR: 'infrastructure/terraform'
+
+jobs:
+  terraform:
+    name: Terraform ${{ github.event.inputs.action || 'plan' }}
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Create terraform.tfvars from GitHub secrets
+        run: |
+          cat > terraform.tfvars <<EOF
+          project_id = "${{ secrets.GCP_PROJECT_ID }}"
+          region     = "${{ vars.GCP_REGION || 'us-central1' }}"
+          zone       = "${{ vars.GCP_ZONE || 'us-central1-a' }}"
+
+          cluster_name            = "${{ vars.GKE_CLUSTER_NAME || 'pyr-edge-cluster' }}"
+          gke_num_nodes          = ${{ vars.GKE_NUM_NODES || 1 }}
+          gke_machine_type       = "${{ vars.GKE_MACHINE_TYPE || 'n1-standard-2' }}"
+          gke_min_nodes          = ${{ vars.GKE_MIN_NODES || 1 }}
+          gke_max_nodes          = ${{ vars.GKE_MAX_NODES || 10 }}
+          enable_preemptible_nodes = ${{ vars.ENABLE_PREEMPTIBLE_NODES || false }}
+
+          bigquery_dataset        = "${{ vars.BIGQUERY_DATASET || 'network_flows' }}"
+          bigquery_table          = "${{ vars.BIGQUERY_TABLE || 'flows' }}"
+          bigquery_retention_days = ${{ vars.BIGQUERY_RETENTION_DAYS || 90 }}
+
+          environment = "${{ vars.ENVIRONMENT || 'prod' }}"
+
+          labels = {
+            app        = "pyr-edge"
+            managed_by = "terraform"
+          }
+          EOF
+
+      - name: Terraform Format Check
+        id: fmt
+        run: terraform fmt -check -recursive
+        continue-on-error: true
+
+      - name: Terraform Init
+        id: init
+        run: terraform init
+
+      - name: Terraform Validate
+        id: validate
+        run: terraform validate -no-color
+
+      - name: Terraform Plan
+        id: plan
+        if: github.event_name == 'pull_request' || github.event.inputs.action == 'plan'
+        run: |
+          terraform plan -no-color -input=false -out=tfplan
+        continue-on-error: true
+
+      - name: Update Pull Request
+        uses: actions/github-script@v7
+        if: github.event_name == 'pull_request'
+        env:
+          PLAN: "${{ steps.plan.outputs.stdout }}"
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const output = `#### Terraform Format and Style 🖌\`${{ steps.fmt.outcome }}\`
+            #### Terraform Initialization ⚙️\`${{ steps.init.outcome }}\`
+            #### Terraform Validation 🤖\`${{ steps.validate.outcome }}\`
+            #### Terraform Plan 📖\`${{ steps.plan.outcome }}\`
+
+            <details><summary>Show Plan</summary>
+
+            \`\`\`terraform
+            ${process.env.PLAN}
+            \`\`\`
+
+            </details>
+
+            *Pushed by: @${{ github.actor }}, Action: \`${{ github.event_name }}\`*`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            })
+
+      - name: Terraform Plan Status
+        if: steps.plan.outcome == 'failure'
+        run: exit 1
+
+      - name: Terraform Apply
+        if: |
+          (github.ref == 'refs/heads/main' && github.event_name == 'push') ||
+          github.event.inputs.action == 'apply'
+        run: terraform apply -auto-approve -input=false
+
+      - name: Terraform Destroy
+        if: github.event.inputs.action == 'destroy'
+        run: terraform destroy -auto-approve -input=false
+
+      - name: Get Terraform Outputs
+        if: |
+          (github.ref == 'refs/heads/main' && github.event_name == 'push') ||
+          github.event.inputs.action == 'apply'
+        id: outputs
+        run: |
+          echo "cluster_name=$(terraform output -raw cluster_name)" >> $GITHUB_OUTPUT
+          echo "static_ip=$(terraform output -raw static_ip_address)" >> $GITHUB_OUTPUT
+          echo "service_account=$(terraform output -raw service_account_email)" >> $GITHUB_OUTPUT
+
+      - name: Display Infrastructure Info
+        if: |
+          (github.ref == 'refs/heads/main' && github.event_name == 'push') ||
+          github.event.inputs.action == 'apply'
+        run: |
+          echo "Infrastructure deployed successfully!"
+          echo "Cluster: ${{ steps.outputs.outputs.cluster_name }}"
+          echo "Static IP: ${{ steps.outputs.outputs.static_ip }}"
+          echo "Service Account: ${{ steps.outputs.outputs.service_account }}"
+          echo ""
+          echo "To connect to the cluster:"
+          echo "gcloud container clusters get-credentials ${{ steps.outputs.outputs.cluster_name }} --region=us-central1 --project=${{ secrets.GCP_PROJECT_ID }}"

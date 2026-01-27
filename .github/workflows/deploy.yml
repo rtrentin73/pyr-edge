@@ -1,0 +1,215 @@
+name: Build and Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'infrastructure/terraform/**'
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+
+env:
+  GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  GKE_CLUSTER: ${{ vars.GKE_CLUSTER_NAME || 'pyr-edge-cluster' }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  build-and-push:
+    name: Build and Push Docker Images
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set image metadata
+        id: meta
+        run: |
+          echo "image_tag=${{ env.IMAGE_TAG }}" >> $GITHUB_OUTPUT
+          echo "short_sha=${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for GCR
+        run: |
+          gcloud auth configure-docker gcr.io
+
+      - name: Build and push ingestion service
+        run: |
+          cd services/ingestion
+          docker build -t gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-ingestion:${{ env.IMAGE_TAG }} \
+                       -t gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-ingestion:latest .
+          docker push gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-ingestion:${{ env.IMAGE_TAG }}
+          docker push gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-ingestion:latest
+
+      - name: Build and push API service
+        run: |
+          cd services/api
+          docker build -t gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-api:${{ env.IMAGE_TAG }} \
+                       -t gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-api:latest .
+          docker push gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-api:${{ env.IMAGE_TAG }}
+          docker push gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-api:latest
+
+      - name: Build and push frontend
+        run: |
+          cd frontend/pyr-edge-ui
+          docker build -t gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-frontend:${{ env.IMAGE_TAG }} \
+                       -t gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-frontend:latest .
+          docker push gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-frontend:${{ env.IMAGE_TAG }}
+          docker push gcr.io/${{ env.GCP_PROJECT_ID }}/pyr-edge-frontend:latest
+
+  deploy-to-gke:
+    name: Deploy to GKE
+    runs-on: ubuntu-latest
+    needs: build-and-push
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Install gke-gcloud-auth-plugin
+        run: |
+          gcloud components install gke-gcloud-auth-plugin
+
+      - name: Get GKE credentials
+        run: |
+          gcloud container clusters get-credentials ${{ env.GKE_CLUSTER }} \
+            --region=${{ env.GCP_REGION }} \
+            --project=${{ env.GCP_PROJECT_ID }}
+
+      - name: Create namespace if not exists
+        run: |
+          kubectl apply -f infrastructure/k8s/namespace.yaml
+
+      - name: Create Kubernetes secrets
+        run: |
+          # Create API secrets
+          kubectl create secret generic api-secrets \
+            --from-literal=anthropic-api-key=${{ secrets.ANTHROPIC_API_KEY }} \
+            --namespace=pyr-edge \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy service account
+        run: |
+          export PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+          envsubst < infrastructure/k8s/serviceaccount.yaml | kubectl apply -f -
+
+      - name: Deploy ingestion service
+        run: |
+          export PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+          envsubst < infrastructure/k8s/ingestion-deployment.yaml | \
+            sed "s/:latest/:${{ env.IMAGE_TAG }}/g" | kubectl apply -f -
+
+      - name: Deploy API service
+        run: |
+          export PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+          envsubst < infrastructure/k8s/api-deployment.yaml | \
+            sed "s/:latest/:${{ env.IMAGE_TAG }}/g" | kubectl apply -f -
+
+      - name: Deploy frontend
+        run: |
+          export PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+          envsubst < infrastructure/k8s/frontend-deployment.yaml | \
+            sed "s/:latest/:${{ env.IMAGE_TAG }}/g" | kubectl apply -f -
+
+      - name: Deploy ingress
+        run: |
+          export PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+          envsubst < infrastructure/k8s/ingress.yaml | kubectl apply -f -
+
+      - name: Wait for rollout
+        run: |
+          echo "Waiting for ingestion service rollout..."
+          kubectl rollout status deployment/ingestion-service -n pyr-edge --timeout=5m
+
+          echo "Waiting for API service rollout..."
+          kubectl rollout status deployment/api-service -n pyr-edge --timeout=5m
+
+          echo "Waiting for frontend rollout..."
+          kubectl rollout status deployment/frontend -n pyr-edge --timeout=5m
+
+      - name: Get service status
+        run: |
+          echo "=== Deployments ==="
+          kubectl get deployments -n pyr-edge
+
+          echo ""
+          echo "=== Services ==="
+          kubectl get services -n pyr-edge
+
+          echo ""
+          echo "=== Ingress ==="
+          kubectl get ingress -n pyr-edge
+
+          echo ""
+          echo "=== Pods ==="
+          kubectl get pods -n pyr-edge
+
+      - name: Get external IP
+        id: get_ip
+        run: |
+          EXTERNAL_IP=""
+          RETRY_COUNT=0
+          MAX_RETRIES=12
+
+          while [ -z "$EXTERNAL_IP" ] && [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+            echo "Waiting for external IP... (Attempt $((RETRY_COUNT+1))/$MAX_RETRIES)"
+            EXTERNAL_IP=$(kubectl get service frontend -n pyr-edge -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || echo "")
+            if [ -z "$EXTERNAL_IP" ]; then
+              sleep 10
+              RETRY_COUNT=$((RETRY_COUNT+1))
+            fi
+          done
+
+          if [ -n "$EXTERNAL_IP" ]; then
+            echo "external_ip=$EXTERNAL_IP" >> $GITHUB_OUTPUT
+            echo "✅ Frontend available at: http://$EXTERNAL_IP"
+          else
+            echo "⚠️  External IP not yet assigned. Check status with: kubectl get service frontend -n pyr-edge"
+          fi
+
+      - name: Deployment Summary
+        run: |
+          echo "🚀 Deployment completed successfully!"
+          echo ""
+          echo "📦 Image Tag: ${{ env.IMAGE_TAG }}"
+          echo "🌍 Region: ${{ env.GCP_REGION }}"
+          echo "☸️  Cluster: ${{ env.GKE_CLUSTER }}"
+          echo ""
+          if [ -n "${{ steps.get_ip.outputs.external_ip }}" ]; then
+            echo "🌐 Dashboard: http://${{ steps.get_ip.outputs.external_ip }}"
+          fi
+          echo ""
+          echo "To check the deployment:"
+          echo "  kubectl get all -n pyr-edge"
+          echo ""
+          echo "To view logs:"
+          echo "  kubectl logs -n pyr-edge -l app=api-service --tail=50"

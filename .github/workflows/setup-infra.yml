@@ -1,0 +1,153 @@
+name: Setup GCP Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'create'
+        type: choice
+        options:
+          - create
+          - update
+          - destroy
+
+env:
+  GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  GCP_REGION: us-central1
+  GKE_CLUSTER: pyr-edge-cluster
+
+jobs:
+  setup-infra:
+    name: Setup GCP Infrastructure
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Enable required APIs
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          gcloud services enable \
+            container.googleapis.com \
+            compute.googleapis.com \
+            bigquery.googleapis.com \
+            pubsub.googleapis.com \
+            aiplatform.googleapis.com \
+            cloudbuild.googleapis.com \
+            cloudresourcemanager.googleapis.com \
+            iam.googleapis.com
+
+      - name: Create GKE cluster
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          gcloud container clusters create ${{ env.GKE_CLUSTER }} \
+            --region=${{ env.GCP_REGION }} \
+            --num-nodes=3 \
+            --machine-type=n1-standard-2 \
+            --enable-autoscaling \
+            --min-nodes=3 \
+            --max-nodes=10 \
+            --enable-autorepair \
+            --enable-autoupgrade \
+            --workload-pool=${{ env.GCP_PROJECT_ID }}.svc.id.goog \
+            --enable-ip-alias \
+            --network=default \
+            --subnetwork=default \
+            --addons=HorizontalPodAutoscaling,HttpLoadBalancing,GcePersistentDiskCsiDriver \
+            --logging=SYSTEM,WORKLOAD \
+            --monitoring=SYSTEM || echo "Cluster already exists"
+
+      - name: Create service account
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          gcloud iam service-accounts create pyr-edge-sa \
+            --display-name="Pyr-Edge Service Account" || echo "Service account already exists"
+
+      - name: Grant IAM permissions
+        if: ${{ github.event.inputs.action == 'create' || github.event.inputs.action == 'update' }}
+        run: |
+          gcloud projects add-iam-policy-binding ${{ env.GCP_PROJECT_ID }} \
+            --member="serviceAccount:pyr-edge-sa@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --role="roles/bigquery.dataEditor"
+
+          gcloud projects add-iam-policy-binding ${{ env.GCP_PROJECT_ID }} \
+            --member="serviceAccount:pyr-edge-sa@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --role="roles/bigquery.jobUser"
+
+          gcloud projects add-iam-policy-binding ${{ env.GCP_PROJECT_ID }} \
+            --member="serviceAccount:pyr-edge-sa@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --role="roles/pubsub.subscriber"
+
+          gcloud projects add-iam-policy-binding ${{ env.GCP_PROJECT_ID }} \
+            --member="serviceAccount:pyr-edge-sa@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --role="roles/storage.objectViewer"
+
+      - name: Setup Workload Identity
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          gcloud iam service-accounts add-iam-policy-binding \
+            pyr-edge-sa@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com \
+            --role roles/iam.workloadIdentityUser \
+            --member "serviceAccount:${{ env.GCP_PROJECT_ID }}.svc.id.goog[pyr-edge/pyr-edge-sa]"
+
+      - name: Create Pub/Sub topics and subscriptions
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          # Create topics
+          gcloud pubsub topics create flow-logs-aws || echo "Topic already exists"
+          gcloud pubsub topics create flow-logs-azure || echo "Topic already exists"
+          gcloud pubsub topics create flow-logs-gcp || echo "Topic already exists"
+
+          # Create subscriptions
+          gcloud pubsub subscriptions create flow-logs-aws \
+            --topic=flow-logs-aws \
+            --ack-deadline=60 || echo "Subscription already exists"
+
+          gcloud pubsub subscriptions create flow-logs-azure \
+            --topic=flow-logs-azure \
+            --ack-deadline=60 || echo "Subscription already exists"
+
+          gcloud pubsub subscriptions create flow-logs-gcp \
+            --topic=flow-logs-gcp \
+            --ack-deadline=60 || echo "Subscription already exists"
+
+      - name: Setup BigQuery
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          cd infrastructure/bigquery
+          chmod +x setup.sh
+          export GCP_PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+          ./setup.sh
+
+      - name: Reserve static IP
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          gcloud compute addresses create pyr-edge-ip --global || echo "IP already reserved"
+
+      - name: Get static IP address
+        if: ${{ github.event.inputs.action == 'create' }}
+        run: |
+          gcloud compute addresses describe pyr-edge-ip --global --format="get(address)"
+
+      - name: Destroy infrastructure
+        if: ${{ github.event.inputs.action == 'destroy' }}
+        run: |
+          echo "WARNING: This will destroy all infrastructure!"
+          gcloud container clusters delete ${{ env.GKE_CLUSTER }} --region=${{ env.GCP_REGION }} --quiet || true
+          gcloud compute addresses delete pyr-edge-ip --global --quiet || true
+          # Note: This does not delete Pub/Sub topics, subscriptions, or BigQuery datasets
