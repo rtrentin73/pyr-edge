@@ -1,0 +1,199 @@
+name: Code Quality
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  # Python linting and type checking
+  python-quality:
+    name: Python Code Quality
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff mypy black isort bandit safety
+          pip install -r services/api/requirements.txt
+          pip install -r services/ingestion/requirements.txt
+
+      - name: Run Ruff (fast Python linter)
+        run: |
+          ruff check services/ --output-format=github
+
+      - name: Run Black (code formatting)
+        run: |
+          black --check --diff services/
+
+      - name: Run isort (import sorting)
+        run: |
+          isort --check-only --diff services/
+
+      - name: Run mypy (type checking)
+        run: |
+          mypy services/api --ignore-missing-imports --no-error-summary || true
+          mypy services/ingestion --ignore-missing-imports --no-error-summary || true
+
+      - name: Run Bandit (security linter)
+        run: |
+          bandit -r services/ -ll -ii -x "*/tests/*"
+
+  # Frontend linting and type checking
+  frontend-quality:
+    name: Frontend Code Quality
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/pyr-edge-ui/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          cd frontend/pyr-edge-ui
+          npm ci || npm install
+
+      - name: Run ESLint
+        run: |
+          cd frontend/pyr-edge-ui
+          npm run lint || true
+
+      - name: Run Svelte Check (type checking)
+        run: |
+          cd frontend/pyr-edge-ui
+          npm run check
+
+      - name: Build check
+        run: |
+          cd frontend/pyr-edge-ui
+          npm run build
+
+  # Security scanning
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check Python dependencies for vulnerabilities
+        run: |
+          pip install pip-audit
+          pip-audit -r services/api/requirements.txt || true
+          pip-audit -r services/ingestion/requirements.txt || true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check npm dependencies for vulnerabilities
+        run: |
+          cd frontend/pyr-edge-ui
+          npm audit --audit-level=high || true
+
+  # Terraform validation
+  terraform-validate:
+    name: Terraform Validation
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.6.0
+
+      - name: Terraform Format Check
+        run: |
+          cd infrastructure/terraform
+          terraform fmt -check -recursive
+
+      - name: Terraform Init
+        run: |
+          cd infrastructure/terraform
+          terraform init -backend=false
+
+      - name: Terraform Validate
+        run: |
+          cd infrastructure/terraform
+          terraform validate
+
+  # Dockerfile linting
+  dockerfile-lint:
+    name: Dockerfile Lint
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Lint Dockerfiles
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: services/api/Dockerfile
+          failure-threshold: warning
+
+      - name: Lint Ingestion Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: services/ingestion/Dockerfile
+          failure-threshold: warning
+
+      - name: Lint Frontend Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: frontend/pyr-edge-ui/Dockerfile
+          failure-threshold: warning
+
+  # YAML/Markdown linting
+  docs-lint:
+    name: Documentation Lint
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Lint YAML files
+        uses: ibiqlik/action-yamllint@v3
+        with:
+          file_or_dir: .github/workflows/ infrastructure/k8s/
+          config_data: |
+            extends: relaxed
+            rules:
+              line-length:
+                max: 150
+
+      - name: Check Markdown links
+        uses: gaurav-nelson/github-action-markdown-link-check@v1
+        with:
+          use-quiet-mode: 'yes'
+          config-file: '.github/markdown-link-check.json'
+        continue-on-error: true
