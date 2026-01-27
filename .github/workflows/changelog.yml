@@ -1,0 +1,147 @@
+name: Update Changelog
+
+on:
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - 'CHANGELOG.md'
+  pull_request:
+    types: [closed]
+    branches:
+      - master
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  update-changelog:
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get current date
+        id: date
+        run: echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
+
+      - name: Get commit messages since last changelog update
+        id: commits
+        run: |
+          # Get the last commit that modified CHANGELOG.md
+          LAST_CHANGELOG_COMMIT=$(git log -1 --format="%H" -- CHANGELOG.md 2>/dev/null || echo "")
+          
+          if [ -z "$LAST_CHANGELOG_COMMIT" ]; then
+            # If no previous changelog commit, get last 10 commits
+            COMMITS=$(git log -10 --pretty=format:"- %s (%h)" --no-merges)
+          else
+            # Get commits since last changelog update
+            COMMITS=$(git log ${LAST_CHANGELOG_COMMIT}..HEAD --pretty=format:"- %s (%h)" --no-merges -- . ':!CHANGELOG.md')
+          fi
+          
+          # Handle empty commits
+          if [ -z "$COMMITS" ]; then
+            echo "No new commits to add to changelog"
+            echo "has_commits=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          # Escape for GitHub Actions output
+          COMMITS="${COMMITS//'%'/'%25'}"
+          COMMITS="${COMMITS//$'\n'/'%0A'}"
+          COMMITS="${COMMITS//$'\r'/'%0D'}"
+          
+          echo "commits=$COMMITS" >> $GITHUB_OUTPUT
+          echo "has_commits=true" >> $GITHUB_OUTPUT
+
+      - name: Categorize and update changelog
+        if: steps.commits.outputs.has_commits == 'true'
+        run: |
+          # Create a temporary file with new entries
+          cat > /tmp/new_entries.md << 'ENTRIES_EOF'
+          
+          ## [${{ steps.date.outputs.date }}]
+          
+          ### Changes
+          ${{ steps.commits.outputs.commits }}
+          
+          ENTRIES_EOF
+          
+          # Insert new entries after the [Unreleased] section
+          awk '
+            /^## \[Unreleased\]/ {
+              print
+              getline
+              print
+              system("cat /tmp/new_entries.md")
+              next
+            }
+            { print }
+          ' CHANGELOG.md > /tmp/CHANGELOG_NEW.md
+          
+          mv /tmp/CHANGELOG_NEW.md CHANGELOG.md
+
+      - name: Commit and push changelog
+        if: steps.commits.outputs.has_commits == 'true'
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add CHANGELOG.md
+          git diff --staged --quiet || git commit -m "docs: auto-update changelog [skip ci]"
+          git push
+
+  # Optional: Generate release changelog
+  release-changelog:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate release notes
+        id: release_notes
+        run: |
+          # Get tag name
+          TAG=${GITHUB_REF#refs/tags/}
+          
+          # Get previous tag
+          PREV_TAG=$(git describe --tags --abbrev=0 ${TAG}^ 2>/dev/null || echo "")
+          
+          if [ -z "$PREV_TAG" ]; then
+            # First release - get all commits
+            NOTES=$(git log --pretty=format:"- %s (%h)" --no-merges ${TAG})
+          else
+            # Get commits between tags
+            NOTES=$(git log --pretty=format:"- %s (%h)" --no-merges ${PREV_TAG}..${TAG})
+          fi
+          
+          # Escape for GitHub Actions
+          NOTES="${NOTES//'%'/'%25'}"
+          NOTES="${NOTES//$'\n'/'%0A'}"
+          NOTES="${NOTES//$'\r'/'%0D'}"
+          
+          echo "notes=$NOTES" >> $GITHUB_OUTPUT
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Update changelog with release
+        run: |
+          TAG="${{ steps.release_notes.outputs.tag }}"
+          DATE=$(date +'%Y-%m-%d')
+          
+          # Replace [Unreleased] with version number
+          sed -i "s/## \[Unreleased\]/## [Unreleased]\n\n## [${TAG}] - ${DATE}/" CHANGELOG.md
+          
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add CHANGELOG.md
+          git diff --staged --quiet || git commit -m "docs: update changelog for ${TAG} [skip ci]"
+          git push
