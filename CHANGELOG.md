@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
+## [2026-01-27]
+
+### Changes
+- Add Pyr-Edge logo to README and UI header (02d0bd8)
+
 ### Added
 - Initial project structure with multi-cloud flow ingestion support
 - AWS, Azure, and GCP VPC flow log parsers
