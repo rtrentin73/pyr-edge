@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingestion-service
+  namespace: pyr-edge
+  labels:
+    app: ingestion-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: ingestion-service
+  template:
+    metadata:
+      labels:
+        app: ingestion-service
+    spec:
+      serviceAccountName: pyr-edge-sa
+      containers:
+      - name: ingestion
+        image: gcr.io/${PROJECT_ID}/pyr-edge-ingestion:latest
+        env:
+        - name: GCP_PROJECT_ID
+          value: "${PROJECT_ID}"
+        - name: PUBSUB_SUBSCRIPTION_PREFIX
+          value: "flow-logs"
+        - name: BIGQUERY_DATASET
+          value: "network_flows"
+        - name: BIGQUERY_TABLE
+          value: "flows"
+        - name: GEOIP_DB_PATH
+          value: "/data/GeoLite2-City.mmdb"
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: geoip-data
+          mountPath: /data
+      volumes:
+      - name: geoip-data
+        configMap:
+          name: geoip-db
+          optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ingestion-service
+  namespace: pyr-edge
+spec:
+  selector:
+    app: ingestion-service
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 8080
+  type: ClusterIP

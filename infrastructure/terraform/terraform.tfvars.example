@@ -1,0 +1,29 @@
+# Copy this file to terraform.tfvars and fill in your values
+# terraform.tfvars is in .gitignore to prevent committing secrets
+
+project_id = "your-gcp-project-id"
+region     = "us-central1"
+zone       = "us-central1-a"
+
+# GKE Configuration
+cluster_name            = "pyr-edge-cluster"
+gke_num_nodes          = 1
+gke_machine_type       = "n1-standard-2"
+gke_min_nodes          = 1
+gke_max_nodes          = 10
+enable_preemptible_nodes = false
+
+# BigQuery Configuration
+bigquery_dataset        = "network_flows"
+bigquery_table          = "flows"
+bigquery_retention_days = 90
+
+# Environment
+environment = "prod"
+
+# Labels
+labels = {
+  app        = "pyr-edge"
+  managed_by = "terraform"
+  team       = "platform"
+}

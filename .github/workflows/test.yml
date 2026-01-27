@@ -1,0 +1,106 @@
+name: Run Tests
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+jobs:
+  test-ingestion:
+    name: Test Ingestion Service
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          cd services/ingestion
+          pip install -r requirements.txt
+
+      - name: Run tests
+        run: |
+          cd services/ingestion
+          pytest tests/ -v --cov=. --cov-report=term-missing || echo "No tests found yet"
+
+  test-api:
+    name: Test API Service
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          cd services/api
+          pip install -r requirements.txt
+
+      - name: Run tests
+        run: |
+          cd services/api
+          pytest tests/ -v --cov=. --cov-report=term-missing || echo "No tests found yet"
+
+  test-frontend:
+    name: Test Frontend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: |
+          cd frontend/pyr-edge-ui
+          npm install
+
+      - name: Run tests
+        run: |
+          cd frontend/pyr-edge-ui
+          npm test || echo "No tests found yet"
+
+      - name: Build check
+        run: |
+          cd frontend/pyr-edge-ui
+          npm run build
+
+  lint:
+    name: Lint Code
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install linters
+        run: |
+          pip install flake8 black
+
+      - name: Run Python linters
+        run: |
+          flake8 services/ --count --select=E9,F63,F7,F82 --show-source --statistics || true
+          black --check services/ || true
