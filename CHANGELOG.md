@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [2026-01-27]
 
 ### Changes
+- Add roadmap section with planned improvements (4fcf801)
+
+
+## [2026-01-27]
+
+### Changes
 - Add Pyr-Edge logo to README and UI header (02d0bd8)
 
 ### Added
