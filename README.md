@@ -1,5 +1,7 @@
 # Pyr-Edge
 
+![Pyr-Edge Logo](frontend/pyr-edge.png)
+
 Cloud-native network flow analysis platform with AI-powered insights.
 
 ## Overview
